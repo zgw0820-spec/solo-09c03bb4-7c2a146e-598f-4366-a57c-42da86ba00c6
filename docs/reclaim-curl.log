@@ -1,0 +1,263 @@
+==========================================================
+ Cache reclamation sample requests
+ BASE_URL = http://127.0.0.1:8092
+ web HEAD=d07cfde82395  old=03f71b9140bc
+==========================================================
+
+[0] GET /healthz
+{
+    "status": "ok",
+    "service": "source-preparation",
+    "version": "1.0.0",
+    "time": "2026-12-07T20:39:50Z",
+    "data_dir": "/tmp/reclaim-final/data",
+    "source_repo": "/workspace/source-repo",
+    "source_url": "file:///workspace/source-repo",
+    "cache_repo": "/tmp/reclaim-final/data/cache/monorepo-cache.git",
+    "worker_concurrency": 4,
+    "cache": {
+        "status": "created",
+
+[1] Build three successful component versions (accumulated cache blobs)
+    prepare reclaim-curl-web components/web-console@d07cfde82395 -> job=j_20261207T203950_31187dcf status=succeeded
+    prepare reclaim-curl-agent components/agent@03f71b9140bc -> job=j_20261207T203951_f6dbe80d status=succeeded
+    prepare reclaim-curl-pipeline components/data-pipeline@03f71b9140bc -> job=j_20261207T203952_4b0d96b2 status=succeeded
+    KEEP_ID=j_20261207T203950_31187dcf
+    AGENT_ID=j_20261207T203951_f6dbe80d (blobs will become reclaimable)
+    PIPE_ID=j_20261207T203952_4b0d96b2 (blobs will become reclaimable)
+
+[2] GET /api/v1/cache/stats (before)
+{
+    "cache_repo": "/tmp/reclaim-final/data/cache/monorepo-cache.git",
+    "exists": true,
+    "snapshot": {
+        "object_counts": {
+            "blob": 15,
+            "commit": 3,
+            "tree": 29
+        },
+        "object_total": 47,
+        "objects_bytes": 6386,
+        "loose_objects": 7,
+        "loose_bytes": 457,
+        "pack_files": 1,
+        "pack_bytes": 3737,
+        "pack_names": [
+            "reclaim-32493a2c20f4.pack"
+        ]
+    },
+    "gate": {
+        "active_readers": 0,
+        "writer_active": 0,
+        "writers_waiting": 0
+    }
+}
+
+[3] POST /api/v1/cache/reclaim  (anchor = the kept web job)
+{
+  "job_ids": ["j_20261207T203950_31187dcf"]
+}
+{
+    "id": "r_20261207T203952_94b89a35",
+    "status": "queued",
+    "stage": "queued",
+    "job_ids": [
+        "j_20261207T203950_31187dcf"
+    ],
+    "specs": [
+        {
+            "job_id": "j_20261207T203950_31187dcf",
+            "sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+            "path": "components/web-console"
+        }
+    ],
+    "created_at": "2026-12-07T20:39:52Z",
+    "started_at": null,
+    "finished_at": null,
+    "error": null,
+    "error_trace": null,
+    "report": null,
+    "events": [
+        {
+            "at": "2026-12-07T20:39:52Z",
+            "stage": "queued",
+            "message": "reclaim requested for 1 selected job(s)"
+        }
+    ],
+    "reclaim_id": "r_20261207T203952_94b89a35"
+}
+    -> reclaim_id=r_20261207T203952_94b89a35; polling ...
+    reclaim final status=succeeded
+{
+    "id": "r_20261207T203952_94b89a35",
+    "status": "succeeded",
+    "stage": "done",
+    "job_ids": [
+        "j_20261207T203950_31187dcf"
+    ],
+    "specs": [
+        {
+            "job_id": "j_20261207T203950_31187dcf",
+            "sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+            "path": "components/web-console"
+        }
+    ],
+    "created_at": "2026-12-07T20:39:52Z",
+    "started_at": "2026-12-07T20:39:52Z",
+    "finished_at": "2026-12-07T20:39:52Z",
+    "error": null,
+    "error_trace": null,
+    "report": {
+        "token": "d5f140dec972",
+        "before": {
+            "object_counts": {
+                "blob": 15,
+                "commit": 3,
+                "tree": 29
+            },
+            "object_total": 47,
+            "objects_bytes": 6386,
+            "loose_objects": 7,
+            "pack_files": 1
+        },
+        "keep": {
+            "total_objects": 40,
+            "commits": 3,
+            "trees": 29,
+            "blobs": 8,
+            "tags": 0,
+            "selected_jobs": 1
+        },
+        "required_blobs_by_job": {
+            "j_20261207T203950_31187dcf": {
+                "sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+                "path": "components/web-console",
+                "blob_count": 8
+            }
+        },
+        "removed": {
+            "blobs": 7,
+            "objects": 7,
+            "loose_objects": 7,
+            "pack_files": 1
+        },
+        "after": {
+            "object_counts": {
+                "blob": 8,
+                "commit": 3,
+                "tree": 29
+            },
+            "object_total": 40,
+            "objects_bytes": 5929,
+            "loose_objects": 0,
+            "pack_files": 1
+        },
+        "freed_bytes": 457,
+        "backup_bytes": 6386,
+        "backup_removed": true,
+        "store_layout": "single consolidated pack objects/pack/reclaim-<token>.pack"
+    },
+    "events": [
+        {
+            "at": "2026-12-07T20:39:52Z",
+            "stage": "queued",
+            "message": "reclaim requested for 1 selected job(s)"
+        },
+        {
+            "at": "2026-12-07T20:39:52Z",
+            "stage": "reclaim-progress",
+            "message": "plan: keep 40 objects (8 blobs); remove 7 unneeded blobs"
+        },
+        {
+            "at": "2026-12-07T20:39:52Z",
+            "stage": "reclaim-progress",
+            "message": "done: freed 457 bytes"
+        }
+    ],
+    "reclaim_id": "r_20261207T203952_94b89a35"
+}
+
+[4] GET /api/v1/cache/stats (after) — blob count/bytes/packs/loose
+{
+    "cache_repo": "/tmp/reclaim-final/data/cache/monorepo-cache.git",
+    "exists": true,
+    "snapshot": {
+        "object_counts": {
+            "blob": 8,
+            "commit": 3,
+            "tree": 29
+        },
+        "object_total": 40,
+        "objects_bytes": 5929,
+        "loose_objects": 0,
+        "loose_bytes": 0,
+        "pack_files": 1,
+        "pack_bytes": 3737,
+        "pack_names": [
+            "reclaim-d5f140dec972.pack"
+        ]
+    },
+    "gate": {
+        "active_readers": 0,
+        "writer_active": 0,
+        "writers_waiting": 0
+    }
+}
+
+[5] Published archives still download (cache blobs of old versions are gone)
+    kept job archive: 17028 bytes
+    purged agent job archive (still served from artifacts/): 15557 bytes
+    purged pipeline line-current archive: 15389 bytes
+
+[6] Failure path: reclaim anchored on the now-purged agent job
+    POST -> HTTP 202 (accepted async; the record fails)
+    second reclaim final status=failed
+    error: ReclaimPlanError: selected job(s) require objects missing from the cache; refusing to reclaim and leaving the original cache untouched (4 missing object(s)): 16e3328498c0ccf1ada7e1aba09c82b578be9af7, 2077c616fcc36341737dd067f9fa728a02d97895, 3c35acc5677b42db3d89e85e50048adf4dfe7686, e0e63473c2593040d7d1c67637864821b28cef4b
+    OK: missing-object reclaim failed and the cache was left untouched
+
+[7] Reclaim history
+{
+    "count": 4,
+    "reclaims": [
+        {
+            "id": "r_20261207T203953_0582b7b1",
+            "status": "failed",
+            "stage": "failed",
+            "job_ids": [
+                "j_20261207T203950_31187dcf",
+                "j_20261207T203951_f6dbe80d"
+            ],
+            "specs": [
+                {
+                    "job_id": "j_20261207T203950_31187dcf",
+                    "sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+                    "path": "components/web-console"
+                },
+                {
+                    "job_id": "j_20261207T203951_f6dbe80d",
+                    "sha": "03f71b9140bc8ee235171dddf3b9e7beb92d3bba",
+                    "path": "components/agent"
+                }
+            ],
+            "created_at": "2026-12-07T20:39:53Z",
+            "started_at": "2026-12-07T20:39:53Z",
+            "finished_at": "2026-12-07T20:39:53Z",
+            "error": "ReclaimPlanError: selected job(s) require objects missing from the cache; refusing to reclaim and leaving the original cache untouched (4 missing object(s)): 16e3328498c0ccf1ada7e1aba09c82b578be9af7, 2077c616fcc36341737dd067f9fa728a02d97895, 3c35acc5677b42db3d89e85e50048adf4dfe7686, e0e63473c2593040d7d1c67637864821b28cef4b",
+            "error_trace": "Traceback (most recent call last):\n  File \"/workspace/app/reclaim.py\", line 234, in _run\n    report = gitops.reclaim_cache(\n             ^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/app/gitops.py\", line 1254, in reclaim_cache\n    plan = build_reclaim_plan(specs)\n           ^^^^^^^^^^^^^^^^^^^^^^^^^\n  File \"/workspace/app/gitops.py\", line 1005, in build_reclaim_plan\n    raise ReclaimPlanError(\napp.gitops.ReclaimPlanError: selected job(s) require objects missing from the cache; refusing to reclaim and leaving the original cache untouched (4 missing object(s)): 16e3328498c0ccf1ada7e1aba09c82b578be9af7, 2077c616fcc36341737dd067f9fa728a02d97895, 3c35acc5677b42db3d89e85e50048adf4dfe7686, e0e63473c2593040d7d1c67637864821b28cef4b\n",
+            "report": null,
+            "events": [
+                {
+                    "at": "2026-12-07T20:39:53Z",
+                    "stage": "queued",
+                    "message": "reclaim requested for 2 selected job(s)"
+                }
+            ],
+            "reclaim_id": "r_20261207T203953_0582b7b1"
+        },
+        {
+            "id": "r_20261207T203952_94b89a35",
+
+==========================================================
+ Reclaim sample flow OK. For a self-verifying demo:
+   python3 scripts/demo_reclaim.py http://127.0.0.1:8092
+==========================================================

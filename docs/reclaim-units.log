@@ -1,0 +1,17 @@
+test_basic (tests.test_units.TestNormalizePath.test_basic) ... ok
+test_reject_traversal (tests.test_units.TestNormalizePath.test_reject_traversal) ... ok
+test_alias_fields (tests.test_units.TestPrepareRequestAliases.test_alias_fields) ... ok
+test_invalid_line_and_sha (tests.test_units.TestPrepareRequestAliases.test_invalid_line_and_sha) ... ok
+test_primary_fields_and_wait (tests.test_units.TestPrepareRequestAliases.test_primary_fields_and_wait) ... ok
+test_late_older_job_cannot_overwrite_newer_publish (tests.test_units.TestPublishCasOrdering.test_late_older_job_cannot_overwrite_newer_publish) ... ok
+test_older_job_publishes_when_newer_never_published (tests.test_units.TestPublishCasOrdering.test_older_job_publishes_when_newer_never_published) ... ok
+test_writer_waits_for_readers_and_readers_queue (tests.test_reclaim.TestCacheGateConcurrency.test_writer_waits_for_readers_and_readers_queue) ... ok
+test_01_reclaim_keeps_union_and_releases_space_no_source (tests.test_reclaim.TestReclaimGitMechanics.test_01_reclaim_keeps_union_and_releases_space_no_source) ... ok
+test_02_missing_selected_objects_aborts_without_mutation (tests.test_reclaim.TestReclaimGitMechanics.test_02_missing_selected_objects_aborts_without_mutation) ... ok
+test_03_swap_verification_failure_rolls_back (tests.test_reclaim.TestReclaimGitMechanics.test_03_swap_verification_failure_rolls_back) ... reclaim verification failed, rolling cache back: synthetic post-swap verification failure
+ok
+
+----------------------------------------------------------------------
+Ran 11 tests in 1.260s
+
+OK

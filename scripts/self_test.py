@@ -15,6 +15,10 @@ only, and verifies:
   T5 same-line acceptance ordering: seq-1 slow job finishing after seq-2 fast
      job is marked superseded and never replaces the published copy
   T6 state and published pointer survive a service restart
+  T7 cache reclamation: selected successful jobs pin the blob keep-set
+     (union semantics), commits/trees survive, loose+pack space is freed,
+     archives keep downloading, concurrent prepare succeeds, missing-object
+     and bad-selection failures leave the cache unchanged, records persist
 
 Exit code is 0 only when every check passes.
 
@@ -125,6 +129,28 @@ def poll_job(base: str, job_id: str, timeout: int = 150) -> dict:
         last = job if isinstance(job, dict) else {"raw": job}
         time.sleep(0.25)
     raise AssertionError(f"job {job_id} did not reach terminal state; last={json.dumps(last)[:800]}")
+
+
+RECLAIM_TERMINAL = {"succeeded", "failed"}
+
+
+def poll_reclaim(base: str, reclaim_id: str, timeout: int = 180) -> dict:
+    deadline = time.time() + timeout
+    last: dict = {}
+    while time.time() < deadline:
+        status, rec = json_call(base, "GET", f"/api/v1/cache/reclaims/{reclaim_id}")
+        if status == 200 and rec.get("status") in RECLAIM_TERMINAL:
+            return rec
+        last = rec if isinstance(rec, dict) else {"raw": rec}
+        time.sleep(0.25)
+    raise AssertionError(f"reclaim {reclaim_id} did not reach terminal state; last={json.dumps(last)[:800]}")
+
+
+def cache_stats(base: str) -> dict:
+    status, body = json_call(base, "GET", "/api/v1/cache/stats")
+    if status != 200:
+        raise AssertionError(f"cache stats failed status={status} body={body}")
+    return body.get("snapshot") or {}
 
 
 def git(args: list[str], cwd: Path | str | None = None, env: dict | None = None,
@@ -555,7 +581,203 @@ def scenario_ordering(base: str, checks: Checks) -> dict:
     return {"line": line, "id_a": id_a, "id_b": id_b, "sha_b": sha_head}
 
 
-def scenario_restart(base: str, checks: Checks, order_ctx: dict, fallback_ctx: dict) -> None:
+def scenario_reclaim(base: str, data_dir: Path, checks: Checks) -> dict:
+    checks.section("T7 cache reclamation (blob GC anchored by successful jobs)")
+    sha_head = git_sha("HEAD")
+    sha_old2 = git_sha("HEAD~2")
+    cache_repo = data_dir / "cache" / "monorepo-cache.git"
+    objects_dir = cache_repo / "objects"
+
+    def prepare_ok(line: str, sha: str, path: str) -> dict:
+        status, resp = json_call(base, "POST", "/api/v1/prepare",
+                                 {"line_id": line, "sha": sha, "path": path})
+        checks.check(f"T7 setup prepare {line} -> 202", status == 202, f"status={status} resp={resp}")
+        job = poll_job(base, resp["job_id"], timeout=150)
+        checks.check(f"T7 setup job {line} succeeded", job.get("status") == "succeeded",
+                     f"{job.get('status')} {job.get('error')}")
+        return job
+
+    def entry_blob_oids(sha: str, path: str) -> set[str]:
+        out = git(["ls-tree", "-r", sha, "--", path], cwd=SOURCE_REPO).stdout.decode()
+        oids: set[str] = set()
+        for line in out.splitlines():
+            if "\t" not in line:
+                continue
+            meta = line.split("\t", 1)[0]
+            parts = meta.split()
+            if len(parts) >= 3 and parts[1] == "blob":
+                oids.add(parts[2])
+        return oids
+
+    def oid_present_locally(oid: str) -> bool:
+        proc = git(["cat-file", "-e", oid], cwd=cache_repo,
+                   env={**os.environ, "GIT_NO_LAZY_FETCH": "1"}, check=False)
+        return proc.returncode == 0
+
+    keep_oids = entry_blob_oids(sha_head, WEB)
+    agent_old_oids = entry_blob_oids(sha_old2, AGENT)
+    checks.check("T7 selected web-console@HEAD has 8 target blobs", len(keep_oids) == 8,
+                 f"got {len(keep_oids)}")
+
+    # Three successful jobs across three component versions: one to keep, two
+    # whose blobs become reclaimable junk (the cache already holds earlier
+    # scenarios' blobs too).
+    keep_job = prepare_ok("rc-keep", sha_head, WEB)
+    agent_job = prepare_ok("rc-agent-old", sha_old2, AGENT)
+    pipe_job = prepare_ok("rc-pipe-old", sha_old2, PIPELINE)
+    keep_id, agent_id, pipe_id = keep_job["id"], agent_job["id"], pipe_job["id"]
+
+    before = cache_stats(base)
+    before_counts = before.get("object_counts", {})
+    before_bytes = int(before.get("objects_bytes", 0))
+    checks.check("T7 cache holds blobs before reclaim", before_counts.get("blob", 0) > 0, str(before_counts))
+    checks.check("T7 cache has loose objects before reclaim", before.get("loose_objects", 0) > 0,
+                 f"loose={before.get('loose_objects')} packs={before.get('pack_files')}")
+
+    # Issue the reclaim and a same-keep prepare concurrently: acceptance must
+    # not block, and the prepare must finish regardless of reclaim timing.
+    status, rec = json_call(base, "POST", "/api/v1/cache/reclaim", {"job_ids": [keep_id]})
+    checks.check("T7 POST /cache/reclaim -> 202", status == 202, f"status={status} resp={rec}")
+    reclaim_id = rec.get("reclaim_id") or rec.get("id")
+    checks.check("T7 reclaim record id issued", bool(reclaim_id), str(rec)[:200])
+
+    status, conc = json_call(base, "POST", "/api/v1/prepare",
+                             {"line_id": "rc-concurrent", "sha": sha_head, "path": WEB})
+    conc_id = conc.get("job_id")
+    checks.check("T7 prepare accepted while reclaim runs", status == 202 and bool(conc_id),
+                 f"status={status} conc={conc}")
+
+    rr = poll_reclaim(base, reclaim_id)
+    checks.check("T7 reclaim status succeeded", rr.get("status") == "succeeded",
+                 f"status={rr.get('status')} error={rr.get('error')}")
+    report = rr.get("report") or {}
+    keep_rep = report.get("keep") or {}
+    removed_rep = report.get("removed") or {}
+    checks.check("T7 report freed_bytes > 0", int(report.get("freed_bytes", 0)) > 0,
+                 json.dumps(report)[:500])
+    checks.check("T7 report removed blobs > 0", int(removed_rep.get("blobs", 0)) > 0,
+                 str(removed_rep))
+    checks.check("T7 report keeps exactly the 8 selected blobs",
+                 keep_rep.get("blobs") == len(keep_oids), str(keep_rep))
+    checks.check("T7 report preserves all commits and trees",
+                 keep_rep.get("commits") == before_counts.get("commit")
+                 and keep_rep.get("trees") == before_counts.get("tree"),
+                 f"before={before_counts} keep={keep_rep}")
+
+    conc_job = poll_job(base, conc_id, timeout=150)
+    checks.check("T7 concurrent prepare succeeded around reclaim",
+                 conc_job.get("status") == "succeeded",
+                 f"{conc_job.get('status')} {conc_job.get('error')}")
+
+    after = cache_stats(base)
+    after_counts = after.get("object_counts", {})
+    checks.check("T7 blob count after reclaim == selected union",
+                 after_counts.get("blob") == len(keep_oids),
+                 f"after={after_counts} expected={len(keep_oids)}")
+    checks.check("T7 commit/tree counts unchanged",
+                 after_counts.get("commit") == before_counts.get("commit")
+                 and after_counts.get("tree") == before_counts.get("tree"),
+                 f"before={before_counts} after={after_counts}")
+    checks.check("T7 object store footprint actually shrank",
+                 int(after.get("objects_bytes", 1)) < before_bytes,
+                 f"before={before_bytes} after={after.get('objects_bytes')}")
+    checks.check("T7 all loose objects gone", after.get("loose_objects") == 0,
+                 f"loose={after.get('loose_objects')}")
+    checks.check("T7 exactly one consolidated pack remains", after.get("pack_files") == 1
+                 and str((after.get("pack_names") or [""])[0]).startswith("reclaim-"),
+                 f"packs={after.get('pack_names')}")
+
+    leftovers = list(cache_repo.parent.glob("objects.bak-reclaim-*")) + \
+        list(cache_repo.parent.glob(".reclaim-stage-*"))
+    checks.check("T7 no backup/stage directories left behind", not leftovers,
+                 str([p.name for p in leftovers]))
+    shard_dirs = [p for p in objects_dir.glob("??") if p.is_dir()
+                  and all(c in "0123456789abcdef" for c in p.name)]
+    checks.check("T7 loose object shard directories removed", not shard_dirs,
+                 str([p.name for p in shard_dirs][:10]))
+
+    checks.check("T7 every selected blob still readable locally",
+                 all(oid_present_locally(o) for o in keep_oids))
+    checks.check("T7 unselected agent-old blobs absent from cache",
+                 all(not oid_present_locally(o) for o in agent_old_oids),
+                 f"agent_oids={len(agent_old_oids)}")
+
+    # Published archives live under artifacts/ and are never touched by reclaim.
+    for jid, label in (
+        (keep_id, "kept"),
+        (agent_id, "purged-agent"),
+        (pipe_id, "purged-pipeline"),
+        (conc_id, "concurrent"),
+    ):
+        dl_status, _h, _raw = http_request(base, "GET", f"/api/v1/jobs/{jid}/download", timeout=120)
+        checks.check(f"T7 archive still downloadable after reclaim ({label})", dl_status == 200,
+                     f"status={dl_status}")
+    cur_status, _h, _raw = http_request(
+        base, "GET", "/api/v1/lines/rc-agent-old/current/download", timeout=120)
+    checks.check("T7 purged component's line-current archive still served", cur_status == 200,
+                 f"status={cur_status}")
+
+    # Re-preparing the retained version needs zero backfill (objects kept).
+    again = prepare_ok("rc-keep-again", sha_head, WEB)
+    bf = (again.get("result") or {}).get("backfill_stats") or {}
+    checks.check("T7 re-prepare kept version fetches 0 blobs",
+                 bf.get("fetched") == 0 and bf.get("requested") == 0, f"bf={bf}")
+
+    # Validation failures: unknown job -> 404; failed job -> 400.
+    status, bad = json_call(base, "POST", "/api/v1/cache/reclaim",
+                            {"job_ids": ["j_does_not_exist_000000"]})
+    checks.check("T7 reclaim with unknown job id -> 404", status == 404, f"status={status} body={bad}")
+
+    status, failed_resp = json_call(base, "POST", "/api/v1/prepare",
+                                    {"line_id": "rc-bad-sha", "sha": "0" * 40, "path": WEB})
+    failed_job = poll_job(base, failed_resp["job_id"])
+    checks.check("T7 setup failed-sha job is failed", failed_job.get("status") == "failed",
+                 failed_job.get("error") or "")
+    status, rejected = json_call(base, "POST", "/api/v1/cache/reclaim",
+                                {"job_ids": [failed_resp["job_id"]]})
+    checks.check("T7 reclaim anchored on failed job -> 400", status == 400,
+                 f"status={status} body={rejected}")
+    status, empty = json_call(base, "POST", "/api/v1/cache/reclaim", {"job_ids": []})
+    checks.check("T7 reclaim with empty job_ids -> 422", status == 422, f"status={status}")
+
+    # Missing-objects failure: the agent-old job's blobs were purged by the
+    # first reclaim; selecting it together with the kept job must fail and the
+    # cache must remain unchanged.
+    stats_before_fail = cache_stats(base)
+    status, rec2 = json_call(base, "POST", "/api/v1/cache/reclaim",
+                             {"job_ids": [keep_id, agent_id]})
+    checks.check("T7 second reclaim accepted -> 202", status == 202, f"status={status} rec={rec2}")
+    reclaim_id2 = rec2.get("reclaim_id") or rec2.get("id")
+    rr2 = poll_reclaim(base, reclaim_id2)
+    checks.check("T7 reclaim with missing objects reports failed",
+                 rr2.get("status") == "failed" and "missing" in (rr2.get("error") or "").lower(),
+                 f"status={rr2.get('status')} error={rr2.get('error')}")
+    stats_after_fail = cache_stats(base)
+    checks.check("T7 cache unchanged after failed reclaim",
+                 stats_after_fail.get("object_counts") == stats_before_fail.get("object_counts")
+                 and stats_after_fail.get("objects_bytes") == stats_before_fail.get("objects_bytes"),
+                 f"before={stats_before_fail.get('object_counts')}/{stats_before_fail.get('objects_bytes')} "
+                 f"after={stats_after_fail.get('object_counts')}/{stats_after_fail.get('objects_bytes')}")
+    leftovers2 = list(cache_repo.parent.glob("objects.bak-reclaim-*")) + \
+        list(cache_repo.parent.glob(".reclaim-stage-*"))
+    checks.check("T7 failed reclaim leaves no backup/stage", not leftovers2,
+                 str([p.name for p in leftovers2]))
+
+    # Normal service still works after reclaim: a purged component is
+    # re-backfilled from the source repository and builds.
+    refill = prepare_ok("rc-refill-agent", sha_head, AGENT)
+    bf2 = (refill.get("result") or {}).get("backfill_stats") or {}
+    checks.check("T7 post-reclaim re-backfill of purged component succeeds",
+                 bf2.get("fetched", 0) > 0, f"bf={bf2} error={refill.get('error')}")
+    refill_dl, _h, _raw = http_request(base, "GET", f"/api/v1/jobs/{refill['id']}/download", timeout=120)
+    checks.check("T7 refilled job archive downloadable", refill_dl == 200, f"status={refill_dl}")
+
+    return {"rid": reclaim_id, "rid_missing": reclaim_id2, "keep_id": keep_id,
+            "freed_bytes": report.get("freed_bytes", 0)}
+
+
+def scenario_restart(base: str, checks: Checks, order_ctx: dict, fallback_ctx: dict,
+                     reclaim_ctx: dict | None = None) -> None:
     checks.section("T6 state survives service restart")
     if order_ctx.get("line"):
         line = order_ctx["line"]
@@ -573,6 +795,15 @@ def scenario_restart(base: str, checks: Checks, order_ctx: dict, fallback_ctx: d
         status, job_good = json_call(base, "GET", f"/api/v1/jobs/{fallback_ctx['good_id']}")
         checks.check("fallback baseline job survives restart",
                      status == 200 and job_good.get("status") == "succeeded")
+    if reclaim_ctx and reclaim_ctx.get("rid"):
+        status, rec = json_call(base, "GET", f"/api/v1/cache/reclaims/{reclaim_ctx['rid']}")
+        checks.check("T7 reclaim record survives restart",
+                     status == 200 and rec.get("status") == "succeeded"
+                     and (rec.get("report") or {}).get("freed_bytes") == reclaim_ctx.get("freed_bytes"),
+                     str(rec)[:240])
+        status, listing = json_call(base, "GET", "/api/v1/cache/reclaims?limit=10")
+        checks.check("T7 reclaim list survives restart",
+                     status == 200 and listing.get("count", 0) >= 1, str(listing)[:200])
     health = wait_health(base, timeout=60)
     checks.check("cache reused after restart", (health.get("cache") or {}).get("status") == "reused",
                  str(health.get("cache", {}).get("status")))
@@ -628,6 +859,7 @@ def main() -> int:
         if fallback_ctx.get("good_id"):
             run_scenario("T4 live update", scenario_live_update, base, data_dir, checks, fallback_ctx)
         order_ctx = run_scenario("T5 ordering", scenario_ordering, base, checks) or {}
+        reclaim_ctx = run_scenario("T7 cache reclamation", scenario_reclaim, base, data_dir, checks) or {}
     finally:
         stop_server(proc1, fh1)
 
@@ -637,8 +869,8 @@ def main() -> int:
     try:
         try:
             wait_health(base)
-            if order_ctx.get("id_b") or fallback_ctx.get("good_id"):
-                scenario_restart(base, checks, order_ctx, fallback_ctx)
+            if order_ctx.get("id_b") or fallback_ctx.get("good_id") or reclaim_ctx.get("rid"):
+                scenario_restart(base, checks, order_ctx, fallback_ctx, reclaim_ctx)
             else:
                 checks.check("T6 restart (skipped: prior contexts missing)", False, "no state to verify")
         except Exception as exc:  # noqa: BLE001

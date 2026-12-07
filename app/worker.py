@@ -97,32 +97,36 @@ class PreparationRunner:
                 time.sleep(wait)
 
             self._event(job_id, "ensure-cache", "checking local partial clone")
-            cache_info = gitops.ensure_cache()
-            if cache_info.get("warnings"):
-                for warning in cache_info["warnings"]:
-                    log.warning("job=%s cache: %s", job_id, warning)
+            # Shared cache lease spanning every cache read/write of this job.
+            # Reclamation's exclusive swap waits for these leases to drain, so a
+            # job that has started using the cache finishes with its objects.
+            with gitops.cache_gate.read():
+                cache_info = gitops.ensure_cache()
+                if cache_info.get("warnings"):
+                    for warning in cache_info["warnings"]:
+                        log.warning("job=%s cache: %s", job_id, warning)
 
-            self._event(job_id, "resolve-sha", job["sha"])
-            sha_full = gitops.resolve_commit(job["sha"])
-            path = job.get("path") or ""
-            gitops.require_directory(sha_full, path)
+                self._event(job_id, "resolve-sha", job["sha"])
+                sha_full = gitops.resolve_commit(job["sha"])
+                path = job.get("path") or ""
+                gitops.require_directory(sha_full, path)
 
-            self._event(job_id, "collect-objects", f"sha={sha_full} path={path or '<root>'}")
-            collection = gitops.collect_path_objects(sha_full, path)
-            target_count = len(collection.target_blob_oids)
+                self._event(job_id, "collect-objects", f"sha={sha_full} path={path or '<root>'}")
+                collection = gitops.collect_path_objects(sha_full, path)
+                target_count = len(collection.target_blob_oids)
 
-            self._event(job_id, "backfill-blobs", f"{target_count} target blobs to check")
-            missing = gitops.find_missing_oids(collection.target_blob_oids)
-            backfill = gitops.backfill_target_blobs(missing)
-            self._event(
-                job_id,
-                "backfill-done",
-                f"missing={backfill['requested']} fetched={backfill['fetched']} "
-                f"pack_bytes={backfill['pack_bytes']}",
-            )
+                self._event(job_id, "backfill-blobs", f"{target_count} target blobs to check")
+                missing = gitops.find_missing_oids(collection.target_blob_oids)
+                backfill = gitops.backfill_target_blobs(missing)
+                self._event(
+                    job_id,
+                    "backfill-done",
+                    f"missing={backfill['requested']} fetched={backfill['fetched']} "
+                    f"pack_bytes={backfill['pack_bytes']}",
+                )
 
-            self._event(job_id, "build-artifact", "building standalone Git copy")
-            checkout_stats = gitops.build_artifact(job_dir, collection)
+                self._event(job_id, "build-artifact", "building standalone Git copy")
+                checkout_stats = gitops.build_artifact(job_dir, collection)
             self._event(
                 job_id,
                 "artifact-built",

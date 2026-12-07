@@ -1,0 +1,116 @@
+[reclaim-demo] target http://127.0.0.1:8092
+[reclaim-demo] service ok; cache=created
+[reclaim-demo] web@HEAD        = d07cfde82395 (components/web-console)
+[reclaim-demo] agent@HEAD~2    = 03f71b9140bc (components/agent)
+[reclaim-demo] pipeline@HEAD~2 = 03f71b9140bc (components/data-pipeline)
+
+--- 1/6 Prepare three successful component versions ---------------------
+  [PASS] reclaim-demo-web succeeded
+    reclaim-demo-web: job=j_20261207T203943_a04d1efe status=succeeded backfill fetched=8
+  [PASS] reclaim-demo-agent succeeded
+    reclaim-demo-agent: job=j_20261207T203943_4c8b2390 status=succeeded backfill fetched=4
+  [PASS] reclaim-demo-pipeline succeeded
+    reclaim-demo-pipeline: job=j_20261207T203944_fba50e13 status=succeeded backfill fetched=3
+
+--- 2/6 Cache stats before reclamation ----------------------------------
+    {"object_counts": {"blob": 15, "commit": 3, "tree": 29}, "objects_bytes": 6329, "loose_objects": 15, "pack_files": 1, "pack_names": ["pack-4eff3fc411314ad599085f54d1898d92ac80a20f.pack"]}
+
+--- 3/6 POST /api/v1/cache/reclaim (keep reclaim-demo-web job) ----------
+    equivalent request:
+      curl -sS -X POST http://127.0.0.1:8092/api/v1/cache/reclaim -H 'Content-Type: application/json' -d '{"job_ids":["j_20261207T203943_a04d1efe"]}'
+  [PASS] reclaim accepted 202
+  [PASS] reclaim id returned
+  [PASS] prepare accepted during reclaim
+  [PASS] reclaim succeeded
+    reclaim report:
+{
+  "token": "32493a2c20f4",
+  "before": {
+    "object_counts": {
+      "blob": 15,
+      "commit": 3,
+      "tree": 29
+    },
+    "object_total": 47,
+    "objects_bytes": 6329,
+    "loose_objects": 15,
+    "pack_files": 1
+  },
+  "keep": {
+    "total_objects": 40,
+    "commits": 3,
+    "trees": 29,
+    "blobs": 8,
+    "tags": 0,
+    "selected_jobs": 1
+  },
+  "required_blobs_by_job": {
+    "j_20261207T203943_a04d1efe": {
+      "sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+      "path": "components/web-console",
+      "blob_count": 8
+    }
+  },
+  "removed": {
+    "blobs": 7,
+    "objects": 7,
+    "loose_objects": 15,
+    "pack_files": 1
+  },
+  "after": {
+    "object_counts": {
+      "blob": 8,
+      "commit": 3,
+      "tree": 29
+    },
+    "object_total": 40,
+    "objects_bytes": 5929,
+    "loose_objects": 0,
+    "pack_files": 1
+  },
+  "freed_bytes": 400,
+  "backup_bytes": 6329,
+  "backup_removed": true,
+  "store_layout": "single consolidated pack objects/pack/reclaim-<token>.pack"
+}
+  [PASS] freed_bytes > 0
+  [PASS] keep set contains 8 web blobs
+  [PASS] reclaim removed unneeded blobs
+  [PASS] loose objects consolidated
+  [PASS] single pack after reclaim
+  [PASS] concurrent prepare succeeded
+    stats after: {"object_counts": {"blob": 8, "commit": 3, "tree": 29}, "objects_bytes": 5929, "loose_objects": 0, "pack_files": 1, "pack_names": ["reclaim-32493a2c20f4.pack"], "gate": {"active_readers": 0, "writer_active": 0, "writers_waiting": 0}}
+  [PASS] cache footprint shrank
+
+--- 4/6 Published archives still download (artifacts are outside the cache) 
+  [PASS] job archive download: reclaim-demo-web
+    reclaim-demo-web: HTTP 200 17026 bytes x-artifact-sha256=ff7d872e5c4c81f6…
+  [PASS] job archive download: reclaim-demo-agent
+    reclaim-demo-agent: HTTP 200 15539 bytes x-artifact-sha256=2c61d3ce4da10fdb…
+  [PASS] job archive download: reclaim-demo-pipeline
+    reclaim-demo-pipeline: HTTP 200 15421 bytes x-artifact-sha256=d60f20b1ea1513c3…
+  [PASS] line-current download: reclaim-demo-web
+  [PASS] line-current download: reclaim-demo-agent
+  [PASS] line-current download: reclaim-demo-pipeline
+
+--- 5/6 Re-prepare the retained version (expect fetched=0) --------------
+  [PASS] retained version re-prepare succeeded
+  [PASS] retained blobs reused (fetched=0)
+    backfill stats: {'requested': 0, 'fetched': 0, 'pack_bytes': 0}
+
+--- 6/6 Failure handling reports errors and preserves the cache ---------
+  [PASS] unknown job id -> 404
+    404 detail: job 'j_no_such_job_000000' does not exist
+  [PASS] bad-sha setup job failed
+  [PASS] failed job anchor -> 400
+    400 detail: job j_20261207T203945_dec60641 is not a successful preparation (status=failed); reclaim anchors must be succeeded (or superseded-but-built) jobs
+  [PASS] missing-objects reclaim reports failed
+    failure error: ReclaimPlanError: selected job(s) require objects missing from the cache; refusing to reclaim and leaving the original cache untouched (4 missing object(s)): 16e3328498c0ccf1ada7e1aba09c82b578be9af7, 2077c616fcc36341737dd067f9fa728a02d97895, 3c35acc5677b42db3d89e85e50048adf4dfe7686, e0e63473c2593040d7d1c67637864821b28cef4b
+  [PASS] cache unchanged after failed reclaim
+  [PASS] reclaim history listable
+
+==========================================================================
+RECLAIM DEMO VERIFIED: reclamation frees space (loose + pack), keeps the
+selected union, never touches the source repo, stays concurrent with
+preparation/downloads, and failure paths leave the original cache usable.
+==========================================================================

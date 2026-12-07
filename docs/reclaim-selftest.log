@@ -1,0 +1,178 @@
+ROOT=/workspace
+DATA_DIR=/tmp/sp-prep-selftest-68wg0mlg
+
+=== T1 health + partial clone cache ===
+  [PASS] GET /healthz status ok
+  [PASS] cache bootstrap created/reused
+  [PASS] cache filter is blob:none
+  [PASS] cache holds commits+trees
+  [PASS] cache holds NO blobs after partial clone
+
+=== T2 prepare -> poll -> download -> verify Git copy ===
+  [PASS] POST /api/v1/prepare -> 202
+  [PASS] response carries job id + seq
+  [PASS] job succeeded
+  [PASS] target file count reported
+  [PASS] symlink count reported >= 2
+  [PASS] executable count reported >= 1
+  [PASS] backfill fetched exactly target blobs
+  [PASS] offline trial passed (service-side)
+  [PASS] GET line current -> 200
+  [PASS] current points at this job/SHA
+  [PASS] current download -> 200 gzip
+  [PASS] archive sha256 matches pointer/header
+  [PASS] tarball contains git-copy/.git
+  [PASS] PREPARE_INFO pins SHA+path
+  [PASS] T2 artifact HEAD == d07cfde82395
+  [PASS] T2 artifact sparse-checkout scopes components/web-console
+  [PASS] T2 artifact no git remotes
+  [PASS] T2 artifact no object alternates
+  [PASS] T2 artifact target has entries
+  [PASS] T2 artifact file present: components/web-console/README.md
+  [PASS] T2 artifact content matches source: components/web-console/README.md
+  [PASS] T2 artifact file present: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 artifact content matches source: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 artifact file present: components/web-console/bin/build.sh
+  [PASS] T2 artifact content matches source: components/web-console/bin/build.sh
+  [PASS] T2 artifact exec bit preserved: components/web-console/bin/build.sh
+  [PASS] T2 artifact symlink preserved: components/web-console/bin/run
+  [PASS] T2 artifact symlink target content: components/web-console/bin/run
+  [PASS] T2 artifact symlink preserved: components/web-console/link-common
+  [PASS] T2 artifact symlink target content: components/web-console/link-common
+  [PASS] T2 artifact file present: components/web-console/src/app.py
+  [PASS] T2 artifact content matches source: components/web-console/src/app.py
+  [PASS] T2 artifact file present: components/web-console/static/health.html
+  [PASS] T2 artifact content matches source: components/web-console/static/health.html
+  [PASS] T2 artifact file present: components/web-console/static/index.html
+  [PASS] T2 artifact content matches source: components/web-console/static/index.html
+  [PASS] T2 delivered copy scrubbed-env offline re-checkout rc=0
+  [PASS] T2 offline trial copy HEAD == d07cfde82395
+  [PASS] T2 offline trial copy sparse-checkout scopes components/web-console
+  [PASS] T2 offline trial copy no git remotes
+  [PASS] T2 offline trial copy no object alternates
+  [PASS] T2 offline trial copy target has entries
+  [PASS] T2 offline trial copy file present: components/web-console/README.md
+  [PASS] T2 offline trial copy content matches source: components/web-console/README.md
+  [PASS] T2 offline trial copy file present: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 offline trial copy content matches source: components/web-console/RELEASE_NOTES.md
+  [PASS] T2 offline trial copy file present: components/web-console/bin/build.sh
+  [PASS] T2 offline trial copy content matches source: components/web-console/bin/build.sh
+  [PASS] T2 offline trial copy exec bit preserved: components/web-console/bin/build.sh
+  [PASS] T2 offline trial copy symlink preserved: components/web-console/bin/run
+  [PASS] T2 offline trial copy symlink target content: components/web-console/bin/run
+  [PASS] T2 offline trial copy symlink preserved: components/web-console/link-common
+  [PASS] T2 offline trial copy symlink target content: components/web-console/link-common
+  [PASS] T2 offline trial copy file present: components/web-console/src/app.py
+  [PASS] T2 offline trial copy content matches source: components/web-console/src/app.py
+  [PASS] T2 offline trial copy file present: components/web-console/static/health.html
+  [PASS] T2 offline trial copy content matches source: components/web-console/static/health.html
+  [PASS] T2 offline trial copy file present: components/web-console/static/index.html
+  [PASS] T2 offline trial copy content matches source: components/web-console/static/index.html
+
+=== T2b alias fields + wait=true + root prefix ===
+  [PASS] root-level /prepare with aliases -> 202
+  [PASS] alias request succeeded for components/agent
+  [PASS] wait=true returns terminal 200
+  [PASS] jobs list filtered by line
+
+=== T3 failure keeps current copy (fallback) ===
+  [PASS] baseline good job succeeded
+  [PASS] baseline current published
+  [PASS] unknown SHA job failed
+  [PASS] missing directory job failed
+  [PASS] current unchanged after failures
+  [PASS] current archive still downloadable after failures
+
+=== T4 new version prepares while old current stays downloadable ===
+  [PASS] delayed new-version request accepted (next seq)
+  [PASS] old current still served during preparation
+  [PASS] served old copy pins the old SHA
+  [PASS] new-version job succeeded
+  [PASS] current switched to new job/SHA
+  [PASS] T4 new current HEAD == d07cfde82395
+  [PASS] T4 new current sparse-checkout scopes components/agent
+  [PASS] T4 new current no git remotes
+  [PASS] T4 new current no object alternates
+  [PASS] T4 new current target has entries
+  [PASS] T4 new current file present: components/agent/README.md
+  [PASS] T4 new current content matches source: components/agent/README.md
+  [PASS] T4 new current file present: components/agent/agent.py
+  [PASS] T4 new current content matches source: components/agent/agent.py
+  [PASS] T4 new current file present: components/agent/bin/run.sh
+  [PASS] T4 new current content matches source: components/agent/bin/run.sh
+  [PASS] T4 new current exec bit preserved: components/agent/bin/run.sh
+  [PASS] T4 new current symlink preserved: components/agent/bin/runner-link
+  [PASS] T4 new current symlink target content: components/agent/bin/runner-link
+
+=== T5 same-line out-of-order completion must not overwrite ===
+  [PASS] request A accepted seq=1
+  [PASS] request B accepted seq=2
+  [PASS] B (later) succeeded and published
+  [PASS] current is B immediately after B completes
+  [PASS] A (earlier) ends as superseded, not published
+  [PASS] current still B after A completes
+  [PASS] superseded A archive remains fetchable by job id
+  [PASS] job listing shows A superseded / B succeeded
+
+=== T7 cache reclamation (blob GC anchored by successful jobs) ===
+  [PASS] T7 selected web-console@HEAD has 8 target blobs
+  [PASS] T7 setup prepare rc-keep -> 202
+  [PASS] T7 setup job rc-keep succeeded
+  [PASS] T7 setup prepare rc-agent-old -> 202
+  [PASS] T7 setup job rc-agent-old succeeded
+  [PASS] T7 setup prepare rc-pipe-old -> 202
+  [PASS] T7 setup job rc-pipe-old succeeded
+  [PASS] T7 cache holds blobs before reclaim
+  [PASS] T7 cache has loose objects before reclaim
+  [PASS] T7 POST /cache/reclaim -> 202
+  [PASS] T7 reclaim record id issued
+  [PASS] T7 prepare accepted while reclaim runs
+  [PASS] T7 reclaim status succeeded
+  [PASS] T7 report freed_bytes > 0
+  [PASS] T7 report removed blobs > 0
+  [PASS] T7 report keeps exactly the 8 selected blobs
+  [PASS] T7 report preserves all commits and trees
+  [PASS] T7 concurrent prepare succeeded around reclaim
+  [PASS] T7 blob count after reclaim == selected union
+  [PASS] T7 commit/tree counts unchanged
+  [PASS] T7 object store footprint actually shrank
+  [PASS] T7 all loose objects gone
+  [PASS] T7 exactly one consolidated pack remains
+  [PASS] T7 no backup/stage directories left behind
+  [PASS] T7 loose object shard directories removed
+  [PASS] T7 every selected blob still readable locally
+  [PASS] T7 unselected agent-old blobs absent from cache
+  [PASS] T7 archive still downloadable after reclaim (kept)
+  [PASS] T7 archive still downloadable after reclaim (purged-agent)
+  [PASS] T7 archive still downloadable after reclaim (purged-pipeline)
+  [PASS] T7 archive still downloadable after reclaim (concurrent)
+  [PASS] T7 purged component's line-current archive still served
+  [PASS] T7 setup prepare rc-keep-again -> 202
+  [PASS] T7 setup job rc-keep-again succeeded
+  [PASS] T7 re-prepare kept version fetches 0 blobs
+  [PASS] T7 reclaim with unknown job id -> 404
+  [PASS] T7 setup failed-sha job is failed
+  [PASS] T7 reclaim anchored on failed job -> 400
+  [PASS] T7 reclaim with empty job_ids -> 422
+  [PASS] T7 second reclaim accepted -> 202
+  [PASS] T7 reclaim with missing objects reports failed
+  [PASS] T7 cache unchanged after failed reclaim
+  [PASS] T7 failed reclaim leaves no backup/stage
+  [PASS] T7 setup prepare rc-refill-agent -> 202
+  [PASS] T7 setup job rc-refill-agent succeeded
+  [PASS] T7 post-reclaim re-backfill of purged component succeeds
+  [PASS] T7 refilled job archive downloadable
+
+=== T6 state survives service restart ===
+  [PASS] ordering current survives restart
+  [PASS] superseded job record survives restart
+  [PASS] current archive downloadable after restart
+  [PASS] fallback baseline job survives restart
+  [PASS] T7 reclaim record survives restart
+  [PASS] T7 reclaim list survives restart
+  [PASS] cache reused after restart
+
+======================================================================
+SELF-TEST SUMMARY: 155/155 checks passed
+SELF-TEST RESULT: PASS
+SELFTEST_RC=0

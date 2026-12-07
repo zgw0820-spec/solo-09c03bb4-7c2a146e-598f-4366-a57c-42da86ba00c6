@@ -16,9 +16,10 @@ from typing import Any
 from fastapi import APIRouter, FastAPI, HTTPException, Query
 from fastapi.responses import FileResponse, JSONResponse
 
-from . import __version__
+from . import __version__, gitops
 from .config import settings
-from .models import PrepareRequest
+from .models import PrepareRequest, ReclaimRequest
+from .reclaim import ReclaimJobNotFound, ReclaimManager, ReclaimValidationError
 from .store import Store, utc_now_iso
 from .worker import PreparationRunner
 
@@ -30,9 +31,11 @@ log = logging.getLogger("prep.api")
 
 store = Store(settings.state_dir)
 runner: PreparationRunner | None = None
+reclaim_manager: ReclaimManager | None = None
 cache_info: dict[str, Any] = {"status": "starting"}
 
 TERMINAL_STATUSES = {"succeeded", "failed", "superseded"}
+TERMINAL_RECLAIM_STATUSES = {"succeeded", "failed"}
 
 
 def job_view(job: dict[str, Any]) -> dict[str, Any]:
@@ -57,6 +60,13 @@ def line_view(line: dict[str, Any]) -> dict[str, Any]:
     return view
 
 
+def reclaim_view(record: dict[str, Any]) -> dict[str, Any]:
+    """Add the caller-friendly ``reclaim_id`` alias."""
+    view = dict(record)
+    view["reclaim_id"] = record["id"]
+    return view
+
+
 def _archive_response(archive_path: str, download_name: str) -> FileResponse:
     path = Path(archive_path)
     root = settings.artifact_root.resolve()
@@ -75,12 +85,11 @@ def _archive_response(archive_path: str, download_name: str) -> FileResponse:
 
 @asynccontextmanager
 async def lifespan(app: FastAPI):
-    global runner, cache_info
+    global runner, reclaim_manager, cache_info
     settings.ensure_dirs()
     runner = PreparationRunner(store)
+    reclaim_manager = ReclaimManager(store)
     try:
-        from . import gitops
-
         cache_info = gitops.ensure_cache()
         log.info("partial-cache ready: %s", cache_info.get("status"))
     except Exception as exc:  # noqa: BLE001 - API still serves and jobs report the failure
@@ -92,6 +101,8 @@ async def lifespan(app: FastAPI):
     finally:
         if runner is not None:
             runner.shutdown()
+        if reclaim_manager is not None:
+            reclaim_manager.shutdown()
 
 
 app = FastAPI(
@@ -144,6 +155,10 @@ def root() -> dict[str, Any]:
             "line_current_download": "GET /api/v1/lines/{line_id}/current/download",
             "job_download": "GET /api/v1/jobs/{job_id}/download",
             "lines": "GET /api/v1/lines",
+            "cache_reclaim": "POST /api/v1/cache/reclaim",
+            "cache_reclaim_status": "GET /api/v1/cache/reclaims/{reclaim_id}",
+            "cache_reclaims": "GET /api/v1/cache/reclaims",
+            "cache_stats": "GET /api/v1/cache/stats",
             "health": "GET /healthz",
         },
     }
@@ -251,6 +266,68 @@ def download_current(line_id: str) -> FileResponse:
     if current.get("archive_sha256"):
         response.headers["X-Artifact-SHA256"] = current["archive_sha256"]
     return response
+
+
+# ---------------------------------------------------------------------------
+# cache reclamation
+# ---------------------------------------------------------------------------
+
+@router.post("/cache/reclaim", status_code=202, tags=["cache"])
+def cache_reclaim(request: ReclaimRequest) -> JSONResponse:
+    """Reclaim cache blobs except those needed by the selected successful jobs.
+
+    The reclaim runs in a dedicated single-worker thread; the response is a
+    reclaim record (``202``) that can be polled at
+    ``GET /api/v1/cache/reclaims/{reclaim_id}``.  With ``wait=true`` the call
+    blocks until the reclaim finishes and returns ``200`` with the terminal
+    record (``status=succeeded|failed``).  Invalid selections fail fast with
+    ``404`` (unknown job) or ``400`` (job not successful / bad payload).
+    """
+    assert reclaim_manager is not None
+    try:
+        record = reclaim_manager.submit(
+            request.job_ids,
+            wait=request.wait,
+            wait_timeout=request.wait_timeout,
+        )
+    except ReclaimJobNotFound as exc:
+        raise HTTPException(status_code=404, detail=str(exc)) from exc
+    except ReclaimValidationError as exc:
+        raise HTTPException(status_code=400, detail=str(exc)) from exc
+
+    view = reclaim_view(record)
+    if request.wait and record.get("status") in TERMINAL_RECLAIM_STATUSES:
+        return JSONResponse(status_code=200, content=view)
+    return JSONResponse(status_code=202, content=view)
+
+
+@router.get("/cache/reclaims", tags=["cache"])
+def list_cache_reclaims(limit: int = Query(50, ge=1, le=200)) -> dict[str, Any]:
+    assert reclaim_manager is not None
+    records = [reclaim_view(record) for record in reclaim_manager.list_reclaims(limit)]
+    return {"count": len(records), "reclaims": records}
+
+
+@router.get("/cache/reclaims/{reclaim_id}", tags=["cache"])
+def get_cache_reclaim(reclaim_id: str) -> dict[str, Any]:
+    assert reclaim_manager is not None
+    record = reclaim_manager.get(reclaim_id)
+    if record is None:
+        raise HTTPException(status_code=404, detail=f"reclaim {reclaim_id} not found")
+    return reclaim_view(record)
+
+
+@router.get("/cache/stats", tags=["cache"])
+def cache_stats() -> dict[str, Any]:
+    """Live cache object/space inventory and the reclamation gate state."""
+    with gitops.cache_gate.read():
+        snapshot = gitops.cache_objects_snapshot()
+    return {
+        "cache_repo": str(settings.cache_repo),
+        "exists": settings.cache_repo.exists(),
+        "snapshot": snapshot,
+        "gate": gitops.cache_gate.status(),
+    }
 
 
 # Mount the same API under all common prefixes.
