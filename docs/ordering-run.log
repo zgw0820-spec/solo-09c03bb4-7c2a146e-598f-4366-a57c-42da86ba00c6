@@ -1,0 +1,17 @@
+[ordering-demo] target http://127.0.0.1:8080
+[ordering-demo] service ok; cache=created
+[ordering-demo] SHA A (older component) = 03f71b9140bc
+[ordering-demo] SHA B (HEAD)          = d07cfde82395
+
+[1] Accept A first with a 3s artificial delay ...
+    A accepted: id=j_20261207T183204_bfabf0ab seq=1 status=queued
+[2] Accept B second, no delay (should finish and publish first) ...
+    B accepted: id=j_20261207T183204_eaa31cbd seq=2 status=queued
+[3] Wait for B ...
+    B terminal: succeeded published=True
+[4] Current published copy now: j_20261207T183204_eaa31cbd (seq=2)
+[5] Wait for the slow A to finish ...
+    A terminal: superseded published=False
+[6] Current after A completes: j_20261207T183204_eaa31cbd (seq=2)
+
+ORDERING GUARANTEE VERIFIED: slow earlier request A did NOT overwrite later published B.

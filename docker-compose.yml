@@ -1,0 +1,56 @@
+# Source Preparation Service - isolated build-line component source staging.
+#
+# Quick start (from the repository root):
+#   ./scripts/create_sample_repo.sh     # creates ./source-repo sample monorepo
+#   docker compose up --build           # API on http://localhost:8080
+#   bash scripts/sample_api_requests.sh # run the sample request flow
+#   python3 scripts/demo_ordering.py    # demonstrate the ordering guarantee
+#
+# The local source monorepo is bind-mounted read-only at /data/source-repo.
+# Cache, state and published artifacts live in the `service-data` named volume
+# so they survive `docker compose restart` / `up` cycles.
+
+services:
+  api:
+    build:
+      context: .
+      dockerfile: Dockerfile
+    image: source-prep-api:1.0.0
+    container_name: source-prep-api
+    restart: unless-stopped
+    ports:
+      - "8080:8080"
+    environment:
+      APP_HOST: "0.0.0.0"
+      APP_PORT: "8080"
+      DATA_DIR: "/data"
+      # Bundled local source repository (host directory ./source-repo).
+      SOURCE_REPO: "/data/source-repo"
+      SOURCE_URL: "file:///data/source-repo"
+      WORKER_CONCURRENCY: "4"
+      LOG_LEVEL: "INFO"
+      # Enable blob filtering / SHA wants on the upload-pack side of the
+      # file:// origin (the app also applies these as setdefault).
+      GIT_CONFIG_COUNT: "3"
+      GIT_CONFIG_KEY_0: "uploadpack.allowFilter"
+      GIT_CONFIG_VALUE_0: "true"
+      GIT_CONFIG_KEY_1: "uploadpack.allowReachableSHA1InWant"
+      GIT_CONFIG_VALUE_1: "true"
+      GIT_CONFIG_KEY_2: "uploadpack.allowAnySHA1InWant"
+      GIT_CONFIG_VALUE_2: "true"
+    volumes:
+      # Local source monorepo shipped with the deliverable (regenerate with
+      # scripts/create_sample_repo.sh). Read-only: the service only reads it.
+      - ./source-repo:/data/source-repo:ro
+      # Persistent partial-clone cache, job/line state and artifact archives.
+      - service-data:/data
+    healthcheck:
+      test: ["CMD", "curl", "-fsS", "http://127.0.0.1:8080/healthz"]
+      interval: "5s"
+      timeout: "5s"
+      start_period: "20s"
+      retries: "20"
+
+volumes:
+  service-data:
+    name: source-prep-service-data

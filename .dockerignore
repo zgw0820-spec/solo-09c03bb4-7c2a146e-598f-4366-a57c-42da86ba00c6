@@ -1,0 +1,15 @@
+.git/
+.gitignore
+.pydeps/
+.venv/
+venv/
+.runtime/
+.runtime-*/
+.selftest-*/
+.demo-artifacts/
+**/__pycache__/
+**/*.pyc
+*.tar.gz
+docs/
+tests/
+scripts/self_test.py

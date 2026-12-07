@@ -1,0 +1,40 @@
+{
+  "service": "source-preparation",
+  "job_id": "j_20261207T183150_74160c5e",
+  "line_id": "demo-web-console",
+  "seq": 1,
+  "requested_sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+  "sha": "d07cfde823953cfbac1116bac2111f43ad7efbe9",
+  "path": "components/web-console",
+  "sparse_checkout": "non-cone exact pattern /<path>/**",
+  "top_level": "git-copy/",
+  "created_at": "2026-12-07T18:31:50Z",
+  "checkout": {
+    "files": 6,
+    "symlinks": 2,
+    "executables": 1,
+    "file_bytes": 625,
+    "objects_packed": 23
+  },
+  "offline_trial": {
+    "files": 6,
+    "symlinks": 2,
+    "executables": 1,
+    "file_bytes": 625,
+    "network_namespace_isolated": false
+  },
+  "backfill": {
+    "requested": 8,
+    "fetched": 8,
+    "pack_bytes": 631
+  },
+  "cache": {
+    "status": "reused",
+    "partial_clone_filter": "blob:none",
+    "object_counts": {
+      "tree": 29,
+      "commit": 3
+    }
+  },
+  "notes": "Extract and use `git -C git-copy sparse-checkout list` / `git -C git-copy checkout --detach <sha>` offline."
+}

@@ -1,0 +1,11 @@
+HTTP/1.1 200 OK
+date: Mon, 07 Dec 2026 18:31:50 GMT
+server: uvicorn
+content-type: application/gzip
+accept-ranges: bytes
+content-disposition: attachment; filename="source-demo-web-console-d07cfde82395-components_web-console.tar.gz"
+x-artifact-sha256: b877c24c0925d5843018fcb107a84a8ac5728118e78f3c11b95ffe1c0ba505dc
+content-length: 17050
+last-modified: Mon, 07 Dec 2026 18:31:50 GMT
+etag: "4dcb81428b68b1cac9d96faa888a1950"
+
